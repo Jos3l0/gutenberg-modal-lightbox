@@ -1,0 +1,229 @@
+/**
+ * Gutenberg Modal Lightbox - VERSIÓN DETECCIÓN DOM
+ * v2.0.2 - Detecta galerías por estructura, no por atributo
+ */
+
+(function($) {
+    'use strict';
+
+    class GutenbergModal {
+        constructor() {
+            this.currentIndex = 0;
+            this.currentGallery = [];
+            this.isOpen = false;
+            this.touchStartX = 0;
+            this.touchEndX = 0;
+            this.minSwipeDistance = 50;
+            
+            this.init();
+        }
+
+        init() {
+            this.bindEvents();
+            this.preventImageContext();
+            console.log('GML: Plugin cargado - Modo detección DOM');
+        }
+
+        bindEvents() {
+            // CLICK EN CUALQUIER IMAGEN DENTRO DE GALERÍA
+            $(document).on('click', '.wp-block-gallery img, .wp-block-gallery .wp-block-image a', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                
+                const $img = $(e.currentTarget).is('img') ? $(e.currentTarget) : $(e.currentTarget).find('img');
+                const $gallery = $img.closest('.wp-block-gallery');
+                
+                console.log('Click en galería detectado');
+                
+                if ($gallery.length) {
+                    this.buildGalleryFromDOM($gallery, $img);
+                }
+            });
+
+            // CLICK EN IMÁGENES INDIVIDUALES
+            $(document).on('click', '[data-gml-modal], .gml-trigger', (e) => {
+                e.preventDefault();
+                const $target = $(e.currentTarget);
+                const imgUrl = $target.data('gml-modal') || $target.attr('href');
+                
+                if (imgUrl) {
+                    this.currentGallery = [{
+                        url: imgUrl,
+                        caption: ''
+                    }];
+                    this.currentIndex = 0;
+                    this.showImage();
+                    this.open();
+                }
+            });
+
+            // Botones del modal
+            $(document).on('click', '.gml-modal-close, .gml-modal-overlay', () => this.closeModal());
+            $(document).on('click', '.gml-modal-prev', () => this.navigate('prev'));
+            $(document).on('click', '.gml-modal-next', () => this.navigate('next'));
+
+            // Teclado
+            $(document).on('keydown', (e) => {
+                if (!this.isOpen) return;
+                if (e.key === 'Escape') this.closeModal();
+                if (e.key === 'ArrowLeft') this.navigate('prev');
+                if (e.key === 'ArrowRight') this.navigate('next');
+            });
+
+            // Swipe táctil
+            $(document).on('touchstart', '.gml-modal-image-container', (e) => {
+                this.touchStartX = e.originalEvent.touches[0].clientX;
+            });
+
+            $(document).on('touchend', '.gml-modal-image-container', (e) => {
+                this.touchEndX = e.originalEvent.changedTouches[0].clientX;
+                this.handleSwipe();
+            });
+        }
+
+        // NUEVO: Construir galería desde el DOM
+        buildGalleryFromDOM($gallery, $clickedImg) {
+            const images = [];
+            
+            // Buscar todas las imágenes dentro de la galería
+            $gallery.find('img').each(function() {
+                const $img = $(this);
+                const $link = $img.closest('a');
+                
+                // Obtener URL grande (prioridad: href del link, data-gml-modal, src)
+                let url = $link.attr('href') || $img.data('gml-modal') || $img.attr('src');
+                
+                // Limpiar URL (quitar parámetros)
+                url = url.split('?')[0];
+                
+                if (url && !images.some(img => img.url === url)) {
+                    images.push({
+                        url: url,
+                        caption: $img.attr('alt') || '',
+                        id: $img.data('gml-id') || null
+                    });
+                }
+            });
+
+            console.log('Galería construida:', images.length, 'imágenes');
+
+            if (images.length > 0) {
+                this.currentGallery = images;
+                
+                // Encontrar índice de la imagen clickeada
+                const clickedSrc = $clickedImg.attr('src').split('?')[0];
+                this.currentIndex = images.findIndex(img => 
+                    img.url.includes(clickedSrc) || clickedSrc.includes(img.url)
+                );
+                
+                if (this.currentIndex === -1) this.currentIndex = 0;
+                
+                this.showImage();
+                this.open();
+            }
+        }
+
+        showImage() {
+            if (!this.currentGallery || this.currentGallery.length === 0) return;
+            
+            const image = this.currentGallery[this.currentIndex];
+            if (!image) return;
+
+            const $modal = $('#gml-modal');
+            const $img = $modal.find('.gml-modal-image');
+            const $caption = $modal.find('.gml-modal-caption');
+            const $counter = $modal.find('.gml-modal-counter');
+            const $prev = $('.gml-modal-prev');
+            const $next = $('.gml-modal-next');
+
+            $img.attr('src', this.sanitizeUrl(image.url));
+            $img.attr('alt', this.sanitizeText(image.caption || ''));
+
+            if (image.caption) {
+                $caption.text(this.sanitizeText(image.caption)).show();
+            } else {
+                $caption.hide();
+            }
+
+            // Mostrar/ocultar flechas según cantidad de imágenes
+            if (this.currentGallery.length > 1) {
+                $counter.text(`${this.currentIndex + 1} / ${this.currentGallery.length}`).show();
+                $prev.show();
+                $next.show();
+            } else {
+                $counter.hide();
+                $prev.hide();
+                $next.hide();
+            }
+
+            this.preloadAdjacentImages();
+        }
+
+        sanitizeUrl(url) {
+            if (!url) return '';
+            return url.replace(/[<>"']/g, '');
+        }
+
+        sanitizeText(text) {
+            if (!text) return '';
+            return $('<div>').text(text).text();
+        }
+
+        preloadAdjacentImages() {
+            if (this.currentGallery.length <= 1) return;
+            
+            const nextIndex = (this.currentIndex + 1) % this.currentGallery.length;
+            const prevIndex = (this.currentIndex - 1 + this.currentGallery.length) % this.currentGallery.length;
+            
+            [nextIndex, prevIndex].forEach(index => {
+                if (this.currentGallery[index]?.url) {
+                    new Image().src = this.currentGallery[index].url;
+                }
+            });
+        }
+
+        navigate(direction) {
+            if (this.currentGallery.length <= 1) return;
+            
+            if (direction === 'next') {
+                this.currentIndex = (this.currentIndex + 1) % this.currentGallery.length;
+            } else {
+                this.currentIndex = (this.currentIndex - 1 + this.currentGallery.length) % this.currentGallery.length;
+            }
+            
+            this.showImage();
+        }
+
+        handleSwipe() {
+            const distance = this.touchEndX - this.touchStartX;
+            
+            if (Math.abs(distance) > this.minSwipeDistance) {
+                this.navigate(distance > 0 ? 'prev' : 'next');
+            }
+        }
+
+        preventImageContext() {
+            $(document).on('contextmenu', '.gml-modal-image', (e) => e.preventDefault());
+        }
+
+        open() {
+            if (this.isOpen) return;
+            $('#gml-modal').fadeIn(300);
+            $('body').addClass('gml-modal-open');
+            this.isOpen = true;
+        }
+
+        closeModal() {
+            if (!this.isOpen) return;
+            $('#gml-modal').fadeOut(300);
+            $('body').removeClass('gml-modal-open');
+            this.isOpen = false;
+            this.currentGallery = [];
+        }
+    }
+
+    $(document).ready(() => {
+        new GutenbergModal();
+    });
+
+})(jQuery);
